@@ -16,6 +16,7 @@ const EmergencyRequest = require("./models/EmergencyRequest");
 const User = require("./models/User");
 const { errorHandler } = require("./middleware/errorHandler");
 const { generatePublicId } = require("./utils/phone");
+const { resolveMongoUri, maskMongoUri } = require("./utils/mongoUri");
 
 const app = express();
 const PORT = process.env.PORT || 4000;
@@ -255,10 +256,9 @@ async function migrateLegacyData() {
 
 async function startServer() {
   try {
-    const mongoUri =
-      process.env.MONGO_URI || "mongodb://localhost:27017/bloodguard";
+    const mongoUri = resolveMongoUri();
     await mongoose.connect(mongoUri);
-    console.log("✅ MongoDB connected:", mongoUri);
+    console.log("✅ MongoDB connected:", maskMongoUri(mongoUri));
 
     await migrateLegacyData();
 

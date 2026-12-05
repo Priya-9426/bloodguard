@@ -31,11 +31,18 @@ async function restoreDatabase(backupDirInput) {
   }
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-  await mongoose.connect(targetUri, { serverSelectionTimeoutMS: 15000 });
+  await mongoose.connect(targetUri, {
+    serverSelectionTimeoutMS: 30000,
+    connectTimeoutMS: 30000,
+    socketTimeoutMS: 120000,
+    heartbeatFrequencyMS: 30000,
+    directConnection: true,
+  });
   const db = mongoose.connection.db;
 
   console.log(`Connected to target database: ${db.databaseName}`);
   const migrationReport = {};
+  const BATCH_SIZE = 200;
 
   for (const [colName, info] of Object.entries(manifest.collections)) {
     const filePath = path.join(backupDir, info.file);
@@ -52,23 +59,32 @@ async function restoreDatabase(backupDirInput) {
       continue;
     }
 
-    const ops = docs.map((doc) => ({
-      updateOne: {
-        filter: { _id: doc._id },
-        update: { $setOnInsert: doc },
-        upsert: true,
-      },
-    }));
+    const existingIdsArr = await db
+      .collection(colName)
+      .find({}, { projection: { _id: 1 } })
+      .toArray();
+    const existingIds = new Set(existingIdsArr.map((d) => String(d._id)));
 
-    const result = await db.collection(colName).bulkWrite(ops, { ordered: false });
+    const missingDocs = docs.filter((doc) => !existingIds.has(String(doc._id)));
+
+    let insertedTotal = 0;
+    for (let i = 0; i < missingDocs.length; i += BATCH_SIZE) {
+      const chunk = missingDocs.slice(i, i + BATCH_SIZE);
+      const res = await db
+        .collection(colName)
+        .insertMany(chunk, { ordered: false });
+      insertedTotal += res.insertedCount || chunk.length;
+    }
+
     const targetTotal = await db.collection(colName).countDocuments();
 
     migrationReport[colName] = {
       source: docs.length,
-      inserted: result.upsertedCount || 0,
-      alreadyExisted: docs.length - (result.upsertedCount || 0),
+      inserted: insertedTotal,
+      alreadyExisted: docs.length - missingDocs.length,
       targetTotal,
     };
+    console.log(`  ✓ ${colName}: ${targetTotal}/${docs.length} verified`);
   }
 
   // Verify user records & password hashes preserved
