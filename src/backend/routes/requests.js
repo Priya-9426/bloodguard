@@ -266,6 +266,7 @@ router.get("/", authenticateToken, async (req, res) => {
         releasedDonorIds: { $ne: user._id },
       },
       { acceptedByDonorId: user._id },
+      { declinedDonorIds: user._id },
     ];
   } else if (activeRole === "admin" || (user.roles && user.roles.includes("admin"))) {
     if (req.query.status) filter.status = req.query.status;

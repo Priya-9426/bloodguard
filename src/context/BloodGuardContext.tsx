@@ -178,6 +178,36 @@ export const BloodGuardProvider: React.FC<{ children: React.ReactNode }> = ({
     restoreSession();
   }, []);
 
+  // Real-time synchronization: poll MongoDB-backed requests (and users for admin) every 10s
+  useEffect(() => {
+    if (!isApiAuthenticated) return;
+
+    const syncLiveState = async () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      try {
+        const reqs = await getApiRequests();
+        setRequests(reqs);
+        if (currentUser.roles?.includes("admin")) {
+          const allUsers = await getApiUsers().catch(() => null);
+          if (allUsers) setUsers(allUsers);
+        }
+      } catch (_) {}
+    };
+
+    const intervalId = window.setInterval(syncLiveState, 10000);
+    const handleVisibility = () => {
+      if (!document.hidden) syncLiveState();
+    };
+    window.addEventListener("focus", syncLiveState);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", syncLiveState);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [isApiAuthenticated, activeRole, currentUser.roles]);
+
   const showToast = (
     message: string,
     type: ToastState["type"] = "info",

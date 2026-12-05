@@ -56,11 +56,10 @@ export const DonorDashboard: React.FC = () => {
   // Calculate dynamic eligibility (56-day rule)
   const eligibility = calculateDonorEligibility(currentUser);
 
-  // Filter emergency alerts matching donor's blood group
+  // Filter active emergency alerts eligible for this donor (backend already filters compatible blood groups)
   const activeAlerts = requests.filter(
     (r) =>
       (r.status === "broadcasting" || r.status === "accepted") &&
-      r.bloodGroup === currentUser.bloodGroup &&
       !r.declinedByDonorIds?.includes(currentUser.id) &&
       !r.releasedDonorIds?.includes(currentUser.id) &&
       eligibility.isEligible,
@@ -69,6 +68,11 @@ export const DonorDashboard: React.FC = () => {
   // Accepted or fulfilled requests by this donor
   const myDonationHistory = requests.filter(
     (r) => r.acceptedByDonorId === currentUser.id,
+  );
+
+  // Requests this donor declined (via SMS or web dashboard)
+  const declinedResponses = requests.filter((r) =>
+    r.declinedByDonorIds?.includes(currentUser.id),
   );
 
   const handleAccept = (req: EmergencyRequest) => {
@@ -541,6 +545,46 @@ export const DonorDashboard: React.FC = () => {
           />
         )}
       </div>
+
+      {/* SECTION: Declined Responses (synced from MongoDB) */}
+      {declinedResponses.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 space-y-3">
+          <div>
+            <h2 className="text-base font-extrabold text-slate-900">
+              Declined Emergency Alerts
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Requests you declined via SMS or dashboard. These requests remain open for other eligible donors.
+            </p>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {declinedResponses.map((r) => (
+              <div
+                key={r.id}
+                className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="font-mono font-bold text-slate-800">
+                    {r.requestNumber || r.id}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700 font-bold text-[11px]">
+                    {r.bloodGroup} • {r.unitsRequired}u
+                  </span>
+                  <span className="text-slate-600">
+                    {r.hospitalName}, {r.city || "Salem"}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold text-[10px]">
+                    Your Response: Declined
+                  </span>
+                  <StatusBadge status={r.status} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Modal: Update Last Donation Date */}
       <Modal

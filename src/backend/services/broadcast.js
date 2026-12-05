@@ -1,7 +1,7 @@
-const { v4: uuidv4 } = require("uuid");
 const User = require("../models/User");
 const EmergencyRequest = require("../models/EmergencyRequest");
 const DonorToken = require("../models/DonorToken");
+const SmsLog = require("../models/SmsLog");
 const { sendBroadcastNotification } = require("./firebase");
 const {
   sendSMS,
@@ -15,6 +15,51 @@ const {
 const { normalizeIndianPhone } = require("../utils/phone");
 const { recordDonorReceivedRequest } = require("../utils/receivedRequests");
 const { getCompatibleDonorGroups } = require("../utils/compatibility");
+const { generateRawToken, hashToken } = require("../utils/tokenHash");
+const { buildDonorActionLinks } = require("../utils/url");
+
+const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Issue fresh donor-specific accept/reject tokens, storing only SHA-256 hashes in MongoDB,
+ * and return public action links built from PUBLIC_APP_URL.
+ */
+async function issueDonorActionLinks({ requestId, donorId }) {
+  const acceptToken = generateRawToken();
+  const rejectToken = generateRawToken();
+  const expiresAt = new Date(Date.now() + TOKEN_TTL_MS);
+
+  await Promise.all([
+    DonorToken.findOneAndUpdate(
+      { requestId, donorId, action: "accept" },
+      {
+        $set: {
+          tokenHash: hashToken(acceptToken),
+          used: false,
+          usedAt: null,
+          expiresAt,
+        },
+        $unset: { token: 1 },
+      },
+      { upsert: true, new: true },
+    ),
+    DonorToken.findOneAndUpdate(
+      { requestId, donorId, action: "reject" },
+      {
+        $set: {
+          tokenHash: hashToken(rejectToken),
+          used: false,
+          usedAt: null,
+          expiresAt,
+        },
+        $unset: { token: 1 },
+      },
+      { upsert: true, new: true },
+    ),
+  ]);
+
+  return buildDonorActionLinks(acceptToken, rejectToken);
+}
 
 async function notifyAdminOfEvent({
   request,
@@ -71,8 +116,6 @@ async function broadcastEmergencyRequest(requestId) {
   const request = await EmergencyRequest.findById(requestId);
   if (!request) throw new Error(`Request ${requestId} not found`);
 
-  const baseUrl = process.env.BACKEND_BASE_URL || "http://localhost:4000";
-
   // Step 1: Find all donors matching compatible blood groups (ABO/Rh compatibility)
   const compatibleGroups = getCompatibleDonorGroups(request.bloodGroup);
   const allMatchingDonors = await User.find({
@@ -120,42 +163,28 @@ async function broadcastEmergencyRequest(requestId) {
     // Record meaningful donor received request reference (DN...-RCV-...)
     await recordDonorReceivedRequest(donor, request);
 
-    // Reuse existing tokens if present, or create new unique tokens
-    let acceptTokenDoc = await DonorToken.findOne({
+    // Skip rotating tokens if this exact donor_broadcast was already sent
+    const alreadySent = await SmsLog.findOne({
       requestId: request._id,
-      donorId: donor._id,
-      action: "accept",
-    });
-    let rejectTokenDoc = await DonorToken.findOne({
-      requestId: request._id,
-      donorId: donor._id,
-      action: "reject",
-    });
+      recipientPhone: normalizedDonorPhone,
+      messageType: "donor_broadcast",
+      status: "sent",
+    }).lean();
 
-    let acceptToken = acceptTokenDoc?.token;
-    let rejectToken = rejectTokenDoc?.token;
-
-    if (!acceptToken || !rejectToken) {
-      acceptToken = acceptToken || uuidv4();
-      rejectToken = rejectToken || uuidv4();
-      await DonorToken.insertMany([
-        {
-          token: acceptToken,
-          requestId: request._id,
-          donorId: donor._id,
-          action: "accept",
-        },
-        {
-          token: rejectToken,
-          requestId: request._id,
-          donorId: donor._id,
-          action: "reject",
-        },
-      ]);
+    if (alreadySent) {
+      smsResults.push({
+        success: true,
+        skipped: true,
+        provider: "fast2sms",
+        message: "Notification already sent previously. Duplicate skipped.",
+      });
+      continue;
     }
 
-    const acceptUrl = `${baseUrl}/api/donors/token-accept/${acceptToken}`;
-    const rejectUrl = `${baseUrl}/api/donors/token-reject/${rejectToken}`;
+    const { acceptUrl, rejectUrl } = await issueDonorActionLinks({
+      requestId: request._id,
+      donorId: donor._id,
+    });
 
     const smsBody = buildDonorSMS({
       request,
@@ -165,6 +194,7 @@ async function broadcastEmergencyRequest(requestId) {
       unitsRequired: request.unitsRequired,
       hospitalName: request.hospitalName,
       city: request.city || "Salem",
+      urgency: request.urgency || "CRITICAL",
       acceptUrl,
       rejectUrl,
     });
@@ -351,7 +381,6 @@ async function backfillMissingNotifications({ requestId = null, forceRetry = fal
 
   const requests = await EmergencyRequest.find(filter).sort({ createdAt: -1 });
   const report = [];
-  const baseUrl = process.env.BACKEND_BASE_URL || "http://localhost:4000";
 
   for (const request of requests) {
     const reqReport = {
@@ -407,41 +436,33 @@ async function backfillMissingNotifications({ requestId = null, forceRetry = fal
         const normalizedDonorPhone = normalizeIndianPhone(donor.phone);
         if (!normalizedDonorPhone) continue;
 
-        // Ensure token exists
-        let acceptTokenDoc = await DonorToken.findOne({
-          requestId: request._id,
-          donorId: donor._id,
-          action: "accept",
-        });
-        let rejectTokenDoc = await DonorToken.findOne({
-          requestId: request._id,
-          donorId: donor._id,
-          action: "reject",
-        });
+        await recordDonorReceivedRequest(donor, request);
 
-        let acceptToken = acceptTokenDoc?.token;
-        let rejectToken = rejectTokenDoc?.token;
-        if (!acceptToken || !rejectToken) {
-          acceptToken = acceptToken || uuidv4();
-          rejectToken = rejectToken || uuidv4();
-          await DonorToken.insertMany([
-            {
-              token: acceptToken,
-              requestId: request._id,
+        if (!forceRetry) {
+          const alreadySent = await SmsLog.findOne({
+            requestId: request._id,
+            recipientPhone: normalizedDonorPhone,
+            messageType: "donor_broadcast",
+            status: "sent",
+          }).lean();
+
+          if (alreadySent) {
+            reqReport.donorsNotified.push({
               donorId: donor._id,
-              action: "accept",
-            },
-            {
-              token: rejectToken,
-              requestId: request._id,
-              donorId: donor._id,
-              action: "reject",
-            },
-          ]);
+              name: donor.name,
+              phone: donor.phone,
+              status: "skipped_already_sent",
+              error: null,
+              providerResponse: null,
+            });
+            continue;
+          }
         }
 
-        const acceptUrl = `${baseUrl}/api/donors/token-accept/${acceptToken}`;
-        const rejectUrl = `${baseUrl}/api/donors/token-reject/${rejectToken}`;
+        const { acceptUrl, rejectUrl } = await issueDonorActionLinks({
+          requestId: request._id,
+          donorId: donor._id,
+        });
 
         const smsBody = buildDonorSMS({
           request,
@@ -451,11 +472,10 @@ async function backfillMissingNotifications({ requestId = null, forceRetry = fal
           unitsRequired: request.unitsRequired,
           hospitalName: request.hospitalName,
           city: request.city || "Salem",
+          urgency: request.urgency || "CRITICAL",
           acceptUrl,
           rejectUrl,
         });
-
-        await recordDonorReceivedRequest(donor, request);
 
         const res = await sendSMS(donor.phone, smsBody, {
           requestId: request._id,

@@ -1,4 +1,4 @@
-﻿# Dependencies
+# Dependencies
 node_modules/
 src/backend/node_modules/
 
@@ -38,3 +38,6 @@ uploads/*
 # OS metadata
 .DS_Store
 Thumbs.db
+
+# Database backups (contain user records and password hashes)
+backups/

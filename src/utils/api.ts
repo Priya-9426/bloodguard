@@ -16,8 +16,12 @@ function getApiBaseUrl(): string {
     return viteEnvironment.VITE_API_BASE_URL.replace(/\/$/, "");
   }
   if (typeof window !== "undefined") {
-    const port = window.location.port;
-    if (window.location.protocol === "file:" || (port && port !== "3000" && port !== "4000")) {
+    const { protocol, hostname, port } = window.location;
+    const isLocalHost = hostname === "localhost" || hostname === "127.0.0.1";
+    if (
+      protocol === "file:" ||
+      (isLocalHost && port && port !== "3000" && port !== "4000" && port !== "4173")
+    ) {
       return "http://localhost:4000/api";
     }
   }
@@ -629,6 +633,81 @@ export async function getApiAdminDateReports(params: {
 
 export async function getApiAdminAnalytics() {
   return apiFetch<any>("/admin/analytics");
+}
+
+// ── Public SMS Token Confirmation APIs ──────────────────────
+export interface TokenResponseSummary {
+  requestNumber: string;
+  bloodGroup: BloodGroup;
+  unitsRequired: number;
+  hospitalName: string;
+  city: string;
+  urgency: string;
+  status: string;
+  patientName?: string;
+  contactPhone?: string;
+  donorName?: string;
+  donorPublicId?: string | null;
+  acceptedByDonorName?: string | null;
+}
+
+export interface TokenInfoResponse {
+  valid: boolean;
+  code: string;
+  action?: "accept" | "reject" | null;
+  title: string;
+  message: string;
+  requestSummary: TokenResponseSummary | null;
+}
+
+export interface TokenConfirmResponse {
+  success: boolean;
+  code: string;
+  action?: "accept" | "reject" | null;
+  title: string;
+  message: string;
+  requestSummary: TokenResponseSummary | null;
+}
+
+export async function getTokenInfo(
+  token: string,
+  action: "accept" | "reject",
+): Promise<TokenInfoResponse> {
+  const response = await fetch(
+    `${API_BASE_URL}/donors/token-info/${encodeURIComponent(token)}?action=${encodeURIComponent(action)}`,
+  );
+  const payload = await response.json().catch(() => ({}));
+  return {
+    valid: Boolean(payload.valid),
+    code: payload.code || "error",
+    action: payload.action || action,
+    title: payload.title || "Emergency Response",
+    message: payload.message || "Unable to verify this response link.",
+    requestSummary: payload.requestSummary || null,
+  };
+}
+
+export async function confirmTokenResponse(
+  token: string,
+  action: "accept" | "reject",
+): Promise<TokenConfirmResponse> {
+  const response = await fetch(
+    `${API_BASE_URL}/donors/token-confirm/${encodeURIComponent(token)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+    },
+  );
+  const payload = await response.json().catch(() => ({}));
+  return {
+    success: Boolean(payload.success),
+    code: payload.code || "error",
+    action: payload.action || action,
+    title: payload.title || "Emergency Response",
+    message: payload.message || "Unable to process your response.",
+    requestSummary: payload.requestSummary || null,
+  };
 }
 
 

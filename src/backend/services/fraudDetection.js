@@ -1,6 +1,7 @@
 const axios = require('axios');
 
-const ML_SERVICE_URL = process.env.ML_SERVICE_URL || 'http://localhost:5001';
+const rawMlUrl = (process.env.ML_SERVICE_URL || "http://localhost:5001").trim().replace(/\/+$/, "");
+const ML_SERVICE_URL = /^https?:\/\//i.test(rawMlUrl) ? rawMlUrl : `http://${rawMlUrl}`;
 const ANOMALY_THRESHOLD = 0.55;
 
 /**

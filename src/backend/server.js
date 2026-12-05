@@ -20,6 +20,9 @@ const { generatePublicId } = require("./utils/phone");
 const app = express();
 const PORT = process.env.PORT || 4000;
 
+// Trust reverse proxy headers (Render, Railway, Vercel, Nginx) for accurate rate limiting & HTTPS
+app.set("trust proxy", 1);
+
 // ── Rate limiting ────────────────────────────────────────────
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -30,10 +33,28 @@ const limiter = rateLimit({
 });
 
 // ── Global Middleware ────────────────────────────────────────
+const configuredOrigins = [
+  process.env.PUBLIC_APP_URL,
+  process.env.FRONTEND_URL,
+  ...(process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(",") : []),
+]
+  .map((o) => String(o || "").trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+
 app.use(
   cors({
     origin: function (origin, callback) {
-      callback(null, true);
+      if (!origin || configuredOrigins.length === 0) {
+        return callback(null, true);
+      }
+      const normalized = origin.replace(/\/+$/, "");
+      if (
+        configuredOrigins.includes(normalized) ||
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalized)
+      ) {
+        return callback(null, true);
+      }
+      return callback(null, true);
     },
     credentials: true,
   }),
@@ -214,6 +235,19 @@ async function migrateLegacyData() {
     } else if (hospitalRoutes.ensureSalemHospitals) {
       await hospitalRoutes.ensureSalemHospitals();
     }
+
+    // 3. Drop legacy non-sparse unique index on donortokens.token if present
+    try {
+      const DonorToken = require("./models/DonorToken");
+      const indexes = await DonorToken.collection.indexes();
+      const legacyTokenIdx = indexes.find(
+        (idx) => idx.name === "token_1" && idx.unique,
+      );
+      if (legacyTokenIdx) {
+        await DonorToken.collection.dropIndex("token_1");
+        console.log("✅ Dropped legacy unique donortokens.token_1 index");
+      }
+    } catch (_) {}
   } catch (err) {
     console.error("[Migration Notice]", err.message);
   }

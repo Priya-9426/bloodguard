@@ -252,26 +252,32 @@ function buildDonorSMS({
   unitsRequired,
   hospitalName,
   city = "Salem",
+  urgency,
   acceptUrl,
   rejectUrl,
 }) {
   const reqNo =
     requestNumber || request?.requestNumber || request?._id || "EMERGENCY";
-  const pName = patientName || request?.patientName || "A patient";
   const bGroup = bloodGroup || request?.bloodGroup || "";
   const units = unitsRequired || request?.unitsRequired || 1;
   const hospital = hospitalName || request?.hospitalName || "Hospital";
   const reqCity = city || request?.city || "Salem";
+  const reqUrgency = urgency || request?.urgency || "CRITICAL";
 
   return [
-    `[BloodGuard Alert] Urgent ${bGroup} Needed`,
-    `Patient: ${pName} (${reqNo})`,
-    `Blood: ${bGroup} (${units} unit${units > 1 ? "s" : ""})`,
+    "BLOODGUARD EMERGENCY ALERT",
+    "",
+    `Blood Group: ${bGroup}`,
+    `Units Required: ${units}`,
     `Hospital: ${hospital}, ${reqCity}`,
-    `Respond directly:`,
+    `Urgency: ${reqUrgency}`,
+    `Request ID: ${reqNo}`,
+    "",
+    "Are you available to donate?",
+    "",
     `ACCEPT: ${acceptUrl}`,
+    "",
     `REJECT: ${rejectUrl}`,
-    `- BloodGuard Platform`,
   ].join("\n");
 }
 
@@ -297,14 +303,19 @@ function buildRequestReopenedSMS({
 }) {
   const reqNo = request.requestNumber || request._id;
   return [
-    "BloodGuard Update:",
-    `The previously accepted donor is unable to donate.`,
-    `Request ${reqNo} for ${request.bloodGroup} at ${request.hospitalName} is available again.`,
-    ``,
-    `Respond directly:`,
+    "BLOODGUARD EMERGENCY ALERT (REOPENED)",
+    "",
+    `Blood Group: ${request.bloodGroup}`,
+    `Units Required: ${request.unitsRequired || 1}`,
+    `Hospital: ${request.hospitalName}, ${request.city || "Salem"}`,
+    `Urgency: ${request.urgency || "CRITICAL"}`,
+    `Request ID: ${reqNo}`,
+    "",
+    "Previous donor was unable to donate. Are you available?",
+    "",
     `ACCEPT: ${acceptUrl}`,
+    "",
     `REJECT: ${rejectUrl}`,
-    `- BloodGuard Platform`,
   ].join("\n");
 }
 

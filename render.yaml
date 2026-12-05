@@ -1,0 +1,40 @@
+services:
+  # 1. Unified BloodGuard Web App (Express API + Built React Frontend)
+  - type: web
+    name: bloodguard-web
+    env: node
+    plan: free
+    buildCommand: npm install && cd src/backend && npm install && cd ../.. && npm run build
+    startCommand: node src/backend/server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 4000
+      - key: MONGO_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: PUBLIC_APP_URL
+        sync: false
+      - key: FAST2SMS_API_KEY
+        sync: false
+      - key: ADMIN_PHONE
+        sync: false
+      - key: ML_SERVICE_URL
+        fromService:
+          type: web
+          name: bloodguard-ml
+          property: hostport
+
+  # 2. Python Isolation Forest Fraud Detection Microservice
+  - type: web
+    name: bloodguard-ml
+    env: python
+    plan: free
+    buildCommand: pip install -r src/backend/ml/requirements.txt && python src/backend/ml/train_model.py
+    startCommand: uvicorn fraud_detector:app --app-dir src/backend/ml --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health

@@ -15,11 +15,28 @@ import { NotificationsPage } from "./pages/NotificationsPage";
 import { HowItWorksPage } from "./pages/HowItWorksPage";
 import { AboutPage } from "./pages/AboutPage";
 import { CreateRequestModal } from "./pages/CreateRequestModal";
+import { TokenResponsePage } from "./pages/TokenResponsePage";
+
+function parseTokenRoute(): { action: "accept" | "reject"; token: string } | null {
+  if (typeof window === "undefined") return null;
+  const match = window.location.pathname.match(
+    /^\/respond\/(accept|reject)\/([^/?#]+)\/?$/i,
+  );
+  if (!match) return null;
+  return {
+    action: match[1].toLowerCase() as "accept" | "reject",
+    token: decodeURIComponent(match[2]),
+  };
+}
 
 const AppContent: React.FC = () => {
   const { activeTab, setActiveTab } = useBloodGuard();
   const [sidebarView, setSidebarView] = useState<string>("overview");
   const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
+  const [tokenRoute, setTokenRoute] = useState<{
+    action: "accept" | "reject";
+    token: string;
+  } | null>(() => parseTokenRoute());
 
   // Determine if active view is a dashboard layout
   const isDashboardView = [
@@ -115,7 +132,15 @@ const AppContent: React.FC = () => {
 
       {/* Main Content Area */}
       <main className="flex-1 flex flex-col">
-        {isDashboardView ? (
+        {tokenRoute ? (
+          <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+            <TokenResponsePage
+              action={tokenRoute.action}
+              token={tokenRoute.token}
+              onDone={() => setTokenRoute(null)}
+            />
+          </div>
+        ) : isDashboardView ? (
           <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col lg:flex-row gap-6">
             {/* Sidebar */}
             <Sidebar

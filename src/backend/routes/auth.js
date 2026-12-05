@@ -119,7 +119,9 @@ router.post("/register", async (req, res) => {
     });
   }
 
-  const existingPhone = await User.findOne({ phone: normalizedPhone }).lean();
+  const existingPhone = await User.findOne({
+    phone: { $in: [normalizedPhone, `+91${normalizedPhone}`, `91${normalizedPhone}`] },
+  }).lean();
   if (existingPhone) {
     return res.status(409).json({
       error:
@@ -174,15 +176,35 @@ router.post("/register", async (req, res) => {
 
 // ── POST /api/auth/login ─────────────────────────────────────
 router.post("/login", async (req, res) => {
-  const { email, password } = req.body;
+  const { email, identifier, password } = req.body;
+  const rawLogin = String(identifier || email || "").trim();
 
-  if (!email || !password) {
-    return res.status(400).json({ error: "Email and password are required." });
+  if (!rawLogin || !password) {
+    return res.status(400).json({ error: "Email or mobile number and password are required." });
   }
 
-  const user = await User.findOne({ email: email.toLowerCase().trim() });
+  let user = null;
+  if (rawLogin.includes("@")) {
+    user = await User.findOne({ email: rawLogin.toLowerCase() });
+  } else {
+    const normalizedPhone = normalizeIndianPhone(rawLogin);
+    if (normalizedPhone) {
+      const matches = await User.find({
+        phone: { $in: [normalizedPhone, `+91${normalizedPhone}`, `91${normalizedPhone}`] },
+      }).limit(2);
+      if (matches.length > 1) {
+        return res.status(401).json({
+          error: "Multiple accounts share this phone number. Please sign in with your registered email address.",
+        });
+      }
+      user = matches[0] || null;
+    } else {
+      user = await User.findOne({ email: rawLogin.toLowerCase() });
+    }
+  }
+
   if (!user) {
-    return res.status(401).json({ error: "Invalid email or password." });
+    return res.status(401).json({ error: "Invalid credentials." });
   }
 
   const isMatch = await user.comparePassword(password);
